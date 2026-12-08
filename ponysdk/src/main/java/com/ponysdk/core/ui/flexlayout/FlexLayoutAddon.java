@@ -1,6 +1,7 @@
 package com.ponysdk.core.ui.flexlayout;
 
 import java.io.StringReader;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,9 +30,14 @@ import com.ponysdk.core.ui.basic.PWindow;
  *   <li>External drag sources that create new tabs with server-instantiated widgets</li>
  *   <li>Layout persistence (save/load model as JSON)</li>
  *   <li>Change notifications for all layout modifications</li>
+ *   <li>Tab toolbars: a part of a tab's content shown in its tabset's strip ({@link #asTabToolbar(PWidget)})</li>
+ *   <li>Tool zones: application widgets in bars above and below the layout ({@link #setToolZone(FlexToolZone, PWidget)})</li>
  * </ul>
  */
 public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
+
+    /** The attribute that makes an element of a tab's content its tab toolbar, see {@link #asTabToolbar(PWidget)}. */
+    public static final String TAB_TOOLBAR_ATTRIBUTE = "data-fl-tab-toolbar";
 
     private static final String EVT_TAB_CLOSED = "tabClosed";
     private static final String EVT_EXTERNAL_DROP = "externalDrop";
@@ -51,6 +57,7 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
 
     private final Map<String, PWidget> tabWidgets = new HashMap<>();
     private final Map<String, PopOutInfo> popOutTabs = new HashMap<>();
+    private final Map<FlexToolZone, PWidget> toolZones = new EnumMap<>(FlexToolZone.class);
     private ExternalDropHandler onExternalDrop;
     private Consumer<String> onTabClosed;
     private Consumer<String> onModelChange;
@@ -81,9 +88,25 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
     }
 
     public FlexLayoutAddon(final String modelJson, final String theme, final String bordersJson) {
+        // 2.10.x has no binary creation arguments: they travel as a JSON object { model, theme, borders },
+        // a form flexlayout-addon.js still reads.
         super(Element.newPFlowPanel(), buildArgs(modelJson, theme, bordersJson));
         this.currentTheme = theme;
         setTerminalHandler(event -> handleClientEvent(event.getData()));
+    }
+
+    private static JsonObject buildArgs(final String modelJson, final String theme, final String bordersJson) {
+        final JsonObjectBuilder builder = Json.createObjectBuilder();
+        if (modelJson != null) {
+            builder.add("model", Json.createReader(new StringReader(modelJson)).readObject());
+        }
+        if (theme != null) {
+            builder.add("theme", theme);
+        }
+        if (bordersJson != null) {
+            builder.add("borders", Json.createReader(new StringReader(bordersJson)).readArray());
+        }
+        return builder.build();
     }
 
     /**
@@ -105,6 +128,17 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
 
     /** Marks a content widget that the terminal has not parked in a tab host yet. */
     private static final String UNPARKED_STYLE = "fl-pony-unparked";
+
+    /**
+     * Makes a widget of a tab's content that tab's toolbar. While the tab is the one selected in its tabset, the
+     * widget's element shows in the tabset's strip, after the tabs; the rest of the time (another tab selected, the tab
+     * popped out, the content shown without a layout) it stays where it is in the content. Only the element moves: the
+     * widget keeps its parent, and a hidden placeholder keeps its place among its parent's children. The first such
+     * widget of a content is its toolbar.
+     */
+    public static void asTabToolbar(final PWidget toolbar) {
+        toolbar.setAttribute(TAB_TOOLBAR_ATTRIBUTE);
+    }
 
     // ─── Tab Management ──────────────────────────────────────────
 
@@ -247,7 +281,7 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
 
     public void isBorderVisible(final String side, final Consumer<Boolean> callback) {
         getModel(model -> {
-            final boolean visible = model != null && model.contains("\"side\":\"" + side + "\"")
+            final boolean visible = model.contains("\"side\":\"" + side + "\"") // never null: handleModelSnapshot
                 && !model.contains("\"side\":\"" + side + "\",\"hidden\":true");
             callback.accept(visible);
         });
@@ -521,6 +555,45 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
         callTerminalMethod("setStatusBar", String.valueOf(w.getID()));
     }
 
+    // ─── Tool zones ─────────────────────────────────────────────
+
+    /**
+     * Puts a widget in a tool zone: a bar above or below the layout, application chrome independent of the tabs. A
+     * zone holds one widget (pass a panel for several); setting one replaces the previous one, which leaves the
+     * layout, and a widget already in another zone moves here. A bar shows only while one of its zones holds a widget,
+     * and the layout gives it the room. The widget keeps its PonySDK lifecycle. Tool zones are not part of the layout
+     * model: neither saved nor restored with it, an application sets them again when it builds its page.
+     *
+     * @param zone the zone
+     * @param zoneWidget the widget, or null to empty the zone
+     */
+    public void setToolZone(final FlexToolZone zone, final PWidget zoneWidget) {
+        if (zoneWidget == null) {
+            clearToolZone(zone);
+            return;
+        }
+        final PWidget previous = toolZones.get(zone);
+        if (previous == zoneWidget) return;
+        toolZones.values().remove(zoneWidget); // from another zone, it moves
+        toolZones.put(zone, zoneWidget);
+        if (zoneWidget.getParent() != widget) addContent(zoneWidget);
+        callTerminalMethod("setToolZone", zone.getValue(), String.valueOf(zoneWidget.getID()));
+        if (previous != null) previous.removeFromParent();
+    }
+
+    /** Empties a tool zone: its widget leaves the layout, and its bar goes with its last widget. */
+    public void clearToolZone(final FlexToolZone zone) {
+        final PWidget previous = toolZones.remove(zone);
+        if (previous == null) return;
+        callTerminalMethod("clearToolZone", zone.getValue());
+        previous.removeFromParent();
+    }
+
+    /** Returns the widget of a tool zone, or null when the zone is empty. */
+    public PWidget getToolZone(final FlexToolZone zone) {
+        return toolZones.get(zone);
+    }
+
     // ─── Feature 11: Notification/Toast ─────────────────────────
 
     public void showNotification(final String message, final String type, final int durationMs) {
@@ -679,6 +752,7 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
     public void onDestroy() {
         tabWidgets.clear();
         popOutTabs.clear();
+        toolZones.clear();
         onExternalDrop = null;
         onTabClosed = null;
         onModelChange = null;
@@ -705,20 +779,6 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
         PopOutInfo(String tabId, String tabsetId, int tabIdx, String mode, String title) {
             this.tabId = tabId; this.tabsetId = tabsetId; this.tabIdx = tabIdx; this.mode = mode; this.title = title;
         }
-    }
-
-    private static JsonObject buildArgs(final String modelJson, final String theme, final String bordersJson) {
-        final JsonObjectBuilder builder = Json.createObjectBuilder();
-        if (modelJson != null) {
-            builder.add("model", Json.createReader(new StringReader(modelJson)).readObject());
-        }
-        if (theme != null) {
-            builder.add("theme", theme);
-        }
-        if (bordersJson != null) {
-            builder.add("borders", Json.createReader(new StringReader(bordersJson)).readArray());
-        }
-        return builder.build();
     }
 
     private void handleClientEvent(final JsonObject data) {
@@ -850,23 +910,37 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
             "resizable=yes,scrollbars=yes,height=" + height + ",width=" + width);
         info.pWindow = pWindow;
         pWindow.addOpenHandler(event -> {
+            // The window's whole height, the button on top and the view in the rest: a view sized at 100% (a
+            // chart that takes the room left, a grid) fills the window as it filled its tab, instead of shrinking
+            // to its content
+            final PFlowPanel frame = Element.newPFlowPanel();
+            frame.addStyleName("fl-popout-frame");
+            frame.setStyleProperty("position", "fixed");
+            frame.setStyleProperty("inset", "0");
+            frame.setStyleProperty("display", "flex");
+            frame.setStyleProperty("flex-direction", "column");
             final com.ponysdk.core.ui.basic.PButton popInBtn = Element.newPButton("\u23CE Pop back in");
             popInBtn.setStyleProperty("margin", "6px");
             popInBtn.setStyleProperty("padding", "4px 12px");
             popInBtn.setStyleProperty("cursor", "pointer");
+            popInBtn.setStyleProperty("flex", "none");
             popInBtn.addClickHandler(e -> pWindow.close());
-            pWindow.add(popInBtn);
+            frame.add(popInBtn);
             final PWidget newWidget = widgetFactory.apply(component, tabId);
             if (newWidget != null) {
                 // Carry the theme on a wrapper: the class normally sits on the layout container,
                 // which only exists in the main window.
                 final PFlowPanel themed = Element.newPFlowPanel();
-                themed.setStyleProperty("width", "100%");
+                themed.addStyleName("fl-popout-body");
+                themed.setStyleProperty("flex", "1 1 0");
+                themed.setStyleProperty("min-height", "0");
+                themed.setStyleProperty("overflow", "auto"); // a view taller than the window scrolls in it
                 if (currentTheme != null && !currentTheme.isEmpty()) themed.addStyleName(currentTheme);
                 themed.add(newWidget);
                 info.themeWrapper = themed;
-                pWindow.add(themed);
+                frame.add(themed);
             }
+            pWindow.add(frame);
         });
         pWindow.addCloseHandler(event -> popInFromWindow(tabId));
         pWindow.open();

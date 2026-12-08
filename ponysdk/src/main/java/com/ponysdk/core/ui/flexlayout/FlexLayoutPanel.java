@@ -44,20 +44,8 @@ public final class FlexLayoutPanel implements IsPWidget {
         this.addon = new FlexLayoutAddon(modelJson, themeStr, bordersJson);
     }
 
-    // ─── Backward-compatible constructors (deprecated) ───────────
-
     public FlexLayoutPanel() {
-        this(null, null, (String) null);
-    }
-
-    @Deprecated
-    public FlexLayoutPanel(final String modelJson, final String theme) {
-        this(modelJson, theme, null);
-    }
-
-    @Deprecated
-    public FlexLayoutPanel(final String modelJson, final String theme, final String bordersJson) {
-        this.addon = new FlexLayoutAddon(modelJson, theme, bordersJson);
+        this(null, null);
     }
 
     @Override
@@ -165,7 +153,6 @@ public final class FlexLayoutPanel implements IsPWidget {
     }
 
     public void setWidgetFactory(final BiFunction<String, String, PWidget> factory) {
-        this.widgetFactory = component -> factory.apply(component, null);
         addon.setWidgetFactory(factory);
         addon.setOnExternalDrop((tabId, component, config) -> {
             final String instanceKey = config != null ? config : tabId;
@@ -232,20 +219,10 @@ public final class FlexLayoutPanel implements IsPWidget {
         addon.setKeymap(keymap.toJson());
     }
 
-    @Deprecated
-    public void setKeymap(final String keymapJson) {
-        addon.setKeymap(keymapJson);
-    }
-
     // ─── Typed getOpenTabs ───────────────────────────────────────
 
     public void getOpenTabs(final Consumer<List<FlexTabInfo>> callback) {
         addon.getOpenTabs(json -> callback.accept(FlexTabInfo.fromJson(json)));
-    }
-
-    @Deprecated
-    public void getOpenTabsRaw(final Consumer<String> callback) {
-        addon.getOpenTabs(callback);
     }
 
     public void getLayoutSummary(final Consumer<String> callback) {
@@ -258,11 +235,6 @@ public final class FlexLayoutPanel implements IsPWidget {
         final String[] keys = new String[actions.length];
         for (int i = 0; i < actions.length; i++) keys[i] = actions[i].getKey();
         addon.setBlockedActions(keys);
-    }
-
-    @Deprecated
-    public void setBlockedActions(final String... actions) {
-        addon.setBlockedActions(actions);
     }
 
     public void setBlockedTabs(final String... tabIds) {
@@ -323,6 +295,28 @@ public final class FlexLayoutPanel implements IsPWidget {
     public void setStatusBarWidget(final PWidget w) {
         if (w == null) return;
         addon.setStatusBarWidget(w);
+    }
+
+    // ─── Tool zones ─────────────────────────────────────────────
+
+    /**
+     * Puts a widget in a tool zone, a bar above or below the layout: one widget per zone (pass a panel for several),
+     * the previous one replaced, null to empty the zone. Not part of the saved layout model.
+     *
+     * @see FlexLayoutAddon#setToolZone(FlexToolZone, PWidget)
+     */
+    public void setToolZone(final FlexToolZone zone, final PWidget widget) {
+        addon.setToolZone(zone, widget);
+    }
+
+    /** Empties a tool zone; its bar goes with its last widget. */
+    public void clearToolZone(final FlexToolZone zone) {
+        addon.clearToolZone(zone);
+    }
+
+    /** Returns the widget of a tool zone, or null when the zone is empty. */
+    public PWidget getToolZone(final FlexToolZone zone) {
+        return addon.getToolZone(zone);
     }
 
     // ─── Feature 11: Notifications ──────────────────────────────

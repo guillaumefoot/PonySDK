@@ -47,7 +47,7 @@ public final class FlexBorder {
     String toJson() {
         final JsonObjectBuilder b = Json.createObjectBuilder()
             .add("type", "border")
-            .add("location", side)
+            .add("side", side)
             .add("size", size);
         if (tabStyle != TabStyle.AUTO) b.add("tabStyle", tabStyle.getValue());
         return b.build().toString();

@@ -1996,7 +1996,13 @@
         if (baseSide === 'left') hit = x >= sr.left && x <= sr.right + expand && y >= sr.top && y <= sr.bottom;
         else if (baseSide === 'right') hit = x >= sr.left - expand && x <= sr.right && y >= sr.top && y <= sr.bottom;
         else hit = x >= sr.left && x <= sr.right && y >= sr.top - expand && y <= sr.bottom;
-        if (hit) return { tabsetId: border.id, location: 'border', borderSide: border.side, insertIndex: border.children.length };
+        if (!hit) continue;
+        // A border whose drop onBeforeAction refuses is no target: it would light up for nothing
+        const insertIndex = border.children.length;
+        const action = d && d.isNew ? Actions.addBorderTab(border.side, d.tabDef, insertIndex)
+                     : d && d.tab ? Actions.moveToBorder(d.tab.id, border.side, insertIndex) : null;
+        if (action && this.onBeforeAction && this.onBeforeAction(action) === false) continue;
+        return { tabsetId: border.id, location: 'border', borderSide: border.side, insertIndex };
       }
 
       let best = null, bestArea = Infinity;

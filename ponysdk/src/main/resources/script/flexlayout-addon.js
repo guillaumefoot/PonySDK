@@ -436,6 +436,8 @@
       this._layoutContainer.className = this._layoutContainer.className.replace(/fl-theme-\S+/g, '').trim();
       if (theme) this._layoutContainer.classList.add(theme);
       for (var bar in this._toolBars) this._skinToolBar(this._toolBars[bar], theme ? [theme] : []);
+      // A theme may set its own sidebar strip width (--fl-sidebar-strip-w), which the layout reads once and caches
+      if (this._layout) { this._layout._stripW = null; this._layout._render(); }
       // Propagate theme to popout windows (they live outside .fl-layout)
       if (this._popOuts) {
         for (var id in this._popOuts) {

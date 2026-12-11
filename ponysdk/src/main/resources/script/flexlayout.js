@@ -1075,6 +1075,8 @@
       btn.className = `fl-sidebar-tab${i === border.getSelected() ? ' fl-sidebar-tab-active' : ''}`;
       btn.dataset.flBorderTab = tab.id;
       btn.dataset.flBorderSide = side;
+      // A render during a drag (a badge, a server update) keeps the dragged tab dimmed in its place
+      if (this._drag && this._drag.isBorder && this._drag.tab === tab) btn.classList.add('fl-sidebar-tab-dragging');
       // Feature 10: Accessibility
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', String(i === border.getSelected()));
@@ -1503,14 +1505,18 @@
     _startBorderTabDrag(origEv, tab, border, btnEl, moveEv) {
       // Initiate a standard drag from a border tab
       const rect = btnEl.getBoundingClientRect();
-      const ghost = document.createElement('div');
-      ghost.className = 'fl-tab fl-drag-ghost';
-      const ghostLabel = document.createElement('span');
-      ghostLabel.className = 'fl-tab-label';
-      ghostLabel.textContent = tab.getName();
-      ghost.appendChild(ghostLabel);
-      ghost.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;min-width:${rect.width}px;pointer-events:none;z-index:9997;white-space:nowrap;`;
+      // The ghost is the strip button itself, the icon the user picked up. It lives in the body, out of the layout:
+      // the skin classes give it the layout's look.
+      const ghost = btnEl.cloneNode(true);
+      ghost.classList.add('fl-drag-ghost', 'fl-sidebar-tab-ghost');
+      ghost.removeAttribute('data-fl-border-tab');
+      ghost.removeAttribute('data-fl-border-side');
+      ghost.classList.remove('fl-sidebar-tab-active');
+      this.getSkinClasses().forEach(c => ghost.classList.add(c));
+      ghost.style.cssText = `position:fixed;left:${rect.left}px;top:${rect.top}px;width:${rect.width}px;height:${rect.height}px;pointer-events:none;z-index:9997;`;
       document.body.appendChild(ghost);
+      // The button stays in its place, dimmed, until the drop
+      btnEl.classList.add('fl-sidebar-tab-dragging');
       this._ghost = ghost;
       document.body.style.cursor = 'grabbing';
 
@@ -1896,7 +1902,11 @@
       if (hit.location === 'border' && hit.borderSide) {
         const stripEl = this.container.querySelector(`[data-fl-border="${hit.borderSide}"]`) || this.container.querySelector(`.fl-sidebar-section[data-fl-border="${hit.borderSide}"]`);
         if (stripEl) stripEl.classList.add('fl-sidebar-drop-target');
-        ind.style.display = 'none';
+        // Where in the zone: the insertion bar of the tab strips, laid across the sidebar strip
+        const b = hit.bar;
+        this.getSkinClasses().forEach(c => ind.classList.add(c));
+        ind.classList.add('fl-drop-bar');
+        ind.style.cssText = `display:block;left:${b.left}px;top:${b.top}px;width:${b.width}px;height:${b.height}px;`;
         return;
       }
 
@@ -1943,16 +1953,27 @@
         else hit = x >= sr.left && x <= sr.right && y >= sr.top - expand && y <= sr.bottom;
         if (!hit) continue;
         // The drop goes where the pointer is among the zone's tabs: before the first one whose middle it has not passed
-        const pos = baseSide === 'bottom' ? x : y;
-        const insertIndex = Array.from(checkEl.querySelectorAll('[data-fl-border-tab]')).filter(b => {
+        const horiz = baseSide === 'bottom';
+        const pos = horiz ? x : y;
+        const btns = Array.from(checkEl.querySelectorAll('[data-fl-border-tab]'));
+        const insertIndex = btns.filter(b => {
           const r = b.getBoundingClientRect();
-          return pos > (baseSide === 'bottom' ? r.left + r.width / 2 : r.top + r.height / 2);
+          return pos > (horiz ? r.left + r.width / 2 : r.top + r.height / 2);
         }).length;
+        // The insertion bar, across the strip, in the gap the tab will take
+        const prev = btns[insertIndex - 1] && btns[insertIndex - 1].getBoundingClientRect();
+        const next = btns[insertIndex] && btns[insertIndex].getBoundingClientRect();
+        const start = horiz ? sr.left : sr.top;
+        const at = prev && next ? ((horiz ? prev.right + next.left : prev.bottom + next.top) / 2)
+                 : prev ? (horiz ? prev.right : prev.bottom) + 2
+                 : next ? (horiz ? next.left : next.top) - 2 : start + 4;
+        const bar = horiz ? { left: at - 1.5, top: sr.top + 3, width: 3, height: sr.height - 6 }
+                          : { left: sr.left + 3, top: at - 1.5, width: sr.width - 6, height: 3 };
         // A border whose drop onBeforeAction refuses is no target: it would light up for nothing
         const action = d && d.isNew ? Actions.addBorderTab(border.side, d.tabDef, insertIndex)
                      : d && d.tab ? Actions.moveToBorder(d.tab.id, border.side, insertIndex) : null;
         if (action && this.onBeforeAction && this.onBeforeAction(action) === false) continue;
-        return { tabsetId: border.id, location: 'border', borderSide: border.side, insertIndex };
+        return { tabsetId: border.id, location: 'border', borderSide: border.side, insertIndex, bar };
       }
 
       let best = null, bestArea = Infinity;
@@ -2062,6 +2083,7 @@
       // Feature 7: Remove drop target highlights
       this.container.querySelectorAll('.fl-sidebar-drop-target').forEach(el => el.classList.remove('fl-sidebar-drop-target'));
       this.container.querySelectorAll('.fl-drop-zone-active').forEach(el => el.classList.remove('fl-drop-zone-active'));
+      this.container.querySelectorAll('.fl-sidebar-tab-dragging').forEach(el => el.classList.remove('fl-sidebar-tab-dragging'));
       document.body.style.cursor = '';
     }
 

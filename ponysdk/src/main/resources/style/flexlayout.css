@@ -583,6 +583,11 @@
 /* Feature 7: Drop target highlight on sidebar */
 .fl-sidebar-drop-target { background: var(--fl-drop-fill) !important; outline: 2px solid var(--fl-drop-border); outline-offset: -2px; }
 
+/* A sidebar tab being dragged: its ghost is the strip button itself, the original waits dimmed in its place. */
+.fl-sidebar-tab-ghost { justify-content: center; padding: 0; writing-mode: horizontal-tb; }
+.fl-sidebar-tab-ghost .fl-sidebar-tab-badge { display: none; }
+.fl-sidebar-tab-dragging { opacity: .35; }
+
 /* Feature 8: Badge on sidebar tab */
 .fl-sidebar-tab-badge {
   display: inline-block; vertical-align: super; margin-left: 3px;

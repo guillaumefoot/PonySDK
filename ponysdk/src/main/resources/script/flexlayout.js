@@ -236,6 +236,22 @@
       return null;
     }
 
+    /**
+     * Takes a tab out of its tabset or border and returns its index there. The container keeps showing what it showed:
+     * selection is an index, so without this a tab leaving from before the selected one would show its neighbour.
+     * When the tab leaving is the one shown, a tabset shows the tab now at its place and a border keeps its index.
+     */
+    _detachTab(tab) {
+      const from = tab.getParent();
+      const shown = from.getSelectedNode();
+      const i = from.removeChild(tab);
+      const kept = shown && shown !== tab ? from.children.indexOf(shown) : -1;
+      if (kept >= 0) from.setSelected(kept);
+      else if (from.type === NT.TABSET) from.setSelected(Math.min(i, from.children.length - 1));
+      else if (from.getSelected() >= from.children.length) from.setSelected(from.children.length - 1);
+      return i;
+    }
+
     _apply(action) {
       switch (action.type) {
         case 'SELECT_TAB': {
@@ -245,12 +261,8 @@
         }
         case 'CLOSE_TAB': {
           const tab = this.findById(action.tabId); if (!tab) return;
-          const ts = tab.getParent(); if (!ts) return;
-          const i = ts.removeChild(tab);
-          if (ts.type === NT.TABSET) ts.setSelected(Math.min(i, ts.children.length - 1));
-          if (ts.type === NT.BORDER) {
-            if (ts.getSelected() >= ts.children.length) ts.setSelected(ts.children.length - 1);
-          }
+          if (!tab.getParent()) return;
+          this._detachTab(tab);
           this._cleanup(this._root); break;
         }
         case 'MAXIMIZE_TOGGLE': {
@@ -262,11 +274,7 @@
         case 'MOVE_TAB': {
           const { tabId, toId, location } = action;
           const tab = this.findById(tabId); if (!tab) return;
-          const from = tab.getParent(); const oldI = from.removeChild(tab);
-          if (from.type === NT.TABSET) from.setSelected(Math.min(oldI, from.children.length - 1));
-          if (from.type === NT.BORDER) {
-            if (from.getSelected() >= from.children.length) from.setSelected(from.children.length - 1);
-          }
+          const from = tab.getParent(); const oldI = this._detachTab(tab);
           const dest = this.findById(toId);
           if (!dest) { from.addChild(tab, oldI); return; }
           if (dest.type === NT.BORDER) {
@@ -324,9 +332,7 @@
         case 'CLOSE_BORDER_TAB': {
           const border = this.getBorder(action.side); if (!border) return;
           const tab = border.findById(action.tabId); if (!tab) return;
-          const i = border.removeChild(tab);
-          if (border.getSelected() >= border.children.length)
-            border.setSelected(border.children.length - 1);
+          this._detachTab(tab);
           break;
         }
         case 'ADD_BORDER_TAB': {
@@ -341,11 +347,7 @@
           // Move a tab from layout into a border
           const tab = this.findById(action.tabId); if (!tab) return;
           const from = tab.getParent(); if (!from) return;
-          const oldI = from.removeChild(tab);
-          if (from.type === NT.TABSET) from.setSelected(Math.min(oldI, from.children.length - 1));
-          if (from.type === NT.BORDER) {
-            if (from.getSelected() >= from.children.length) from.setSelected(from.children.length - 1);
-          }
+          const oldI = this._detachTab(tab);
           const border = this.getBorder(action.side); if (!border) { from.addChild(tab, oldI); return; }
           const idx = action.index != null ? action.index : border.children.length;
           border.addChild(tab, idx);
@@ -357,8 +359,7 @@
           // Move a tab from a border into the layout
           const border = this.getBorder(action.side); if (!border) return;
           const tab = border.findById(action.tabId); if (!tab) return;
-          border.removeChild(tab);
-          if (border.getSelected() >= border.children.length) border.setSelected(border.children.length - 1);
+          this._detachTab(tab);
           const dest = this._root.findById(action.toId);
           if (dest && action.location === DL.CENTER) {
             const at = action.insertIndex != null ? action.insertIndex : dest.children.length;
@@ -405,10 +406,11 @@
         case 'REORDER_BORDER_TAB': { // Feature 2
           const border = this.getBorder(action.side); if (!border) return;
           const tab = border.findById(action.tabId); if (!tab) return;
-          const oldI = border.removeChild(tab);
-          const newI = clamp(action.toIndex, 0, border.children.length);
-          border.addChild(tab, newI);
-          if (border.getSelected() === oldI) border.setSelected(newI);
+          // The border keeps showing the tab it showed, the moved one or another
+          const shown = border.getSelectedNode();
+          border.removeChild(tab);
+          border.addChild(tab, clamp(action.toIndex, 0, border.children.length));
+          if (shown) border.setSelected(border.children.indexOf(shown));
           break;
         }
         case 'SET_BADGE': { // Feature 8
@@ -1186,10 +1188,11 @@
     // Feature 2: Reorder tabs within border strip
     _startBorderTabReorder(origEv, tab, border, btnEl, moveEv, isVertical) {
       const side = border.side;
-      const strip = btnEl.parentElement;
-      const btns = Array.from(strip.querySelectorAll('[data-fl-border-tab]'));
-      let currentIdx = btns.indexOf(btnEl);
-      btnEl.style.opacity = '0.5';
+      // Each reorder renders the strip again: the buttons are looked up anew at every move, not kept from the start
+      const liveBtns = () => Array.from(this.container.querySelectorAll(`[data-fl-border-side="${side}"][data-fl-border-tab]`));
+      let currentIdx = border.children.indexOf(tab);
+      const dim = () => { const b = liveBtns().find(e => e.dataset.flBorderTab === tab.id); if (b) b.style.opacity = '0.5'; };
+      dim();
       const onMove = me => {
         // Into the other zone of the same side ('right-top' to 'right-bottom'): the tab moves there, where the
         // pointer is, and the reorder ends.
@@ -1210,6 +1213,7 @@
           return;
         }
         const pos = isVertical ? me.clientY : me.clientX;
+        const btns = liveBtns();
         let newIdx = 0;
         for (let j = 0; j < btns.length; j++) {
           const r = btns[j].getBoundingClientRect();
@@ -1219,12 +1223,13 @@
         if (newIdx !== currentIdx) {
           this._act(Actions.reorderBorderTab(side, tab.id, newIdx));
           currentIdx = newIdx;
+          dim();
         }
       };
       const onUp = () => {
         document.removeEventListener('pointermove', onMove);
         document.removeEventListener('pointerup', onUp);
-        btnEl.style.opacity = '';
+        liveBtns().forEach(b => { b.style.opacity = ''; });
       };
       document.addEventListener('pointermove', onMove);
       document.addEventListener('pointerup', onUp);

@@ -1135,21 +1135,11 @@
         ev.preventDefault();
         const startX = ev.clientX, startY = ev.clientY;
         let dragging = false;
-        const isVertical = side === 'left' || side === 'right' || side.startsWith('left-') || side.startsWith('right-');
         const onMove = me => {
           if (!dragging && (Math.abs(me.clientX - startX) > 4 || Math.abs(me.clientY - startY) > 4)) {
             dragging = true;
-            // Feature 2: Check if drag stays within strip (reorder) vs breaks out (full drag)
-            const stripDelta = isVertical ? Math.abs(me.clientX - startX) : Math.abs(me.clientY - startY);
-            const mainDelta = isVertical ? Math.abs(me.clientY - startY) : Math.abs(me.clientX - startX);
-            if (mainDelta > stripDelta * 2) {
-              // Reorder within strip
-              this._startBorderTabReorder(ev, tab, border, btn, me, isVertical);
-              btn.removeEventListener('pointermove', onMove);
-              btn.removeEventListener('pointerup', onUp);
-              try { btn.releasePointerCapture(ev.pointerId); } catch(e) {}
-              return;
-            }
+            // One gesture whatever its first direction, with its ghost: the drop place says whether the tab is
+            // reordered in its zone (Feature 2), moved to another zone or taken out.
             btn.releasePointerCapture(ev.pointerId);
             btn.removeEventListener('pointermove', onMove);
             btn.removeEventListener('pointerup', onUp);
@@ -1183,56 +1173,6 @@
         btn.addEventListener('pointerup', onUp);
       });
       return btn;
-    }
-
-    // Feature 2: Reorder tabs within border strip
-    _startBorderTabReorder(origEv, tab, border, btnEl, moveEv, isVertical) {
-      const side = border.side;
-      // Each reorder renders the strip again: the buttons are looked up anew at every move, not kept from the start
-      const liveBtns = () => Array.from(this.container.querySelectorAll(`[data-fl-border-side="${side}"][data-fl-border-tab]`));
-      let currentIdx = border.children.indexOf(tab);
-      const dim = () => { const b = liveBtns().find(e => e.dataset.flBorderTab === tab.id); if (b) b.style.opacity = '0.5'; };
-      dim();
-      const onMove = me => {
-        // Into the other zone of the same side ('right-top' to 'right-bottom'): the tab moves there, where the
-        // pointer is, and the reorder ends.
-        const baseSide = side.split('-')[0];
-        const other = Array.from(this.container.querySelectorAll('.fl-sidebar-section')).find(s => {
-          if (s.dataset.flBorder === side || s.dataset.flBorder.split('-')[0] !== baseSide) return false;
-          const r = s.getBoundingClientRect();
-          return me.clientX >= r.left && me.clientX <= r.right && me.clientY >= r.top && me.clientY <= r.bottom;
-        });
-        if (other) {
-          const pos = isVertical ? me.clientY : me.clientX;
-          const at = Array.from(other.querySelectorAll('[data-fl-border-tab]')).filter(b => {
-            const r = b.getBoundingClientRect();
-            return pos > (isVertical ? r.top + r.height / 2 : r.left + r.width / 2);
-          }).length;
-          onUp();
-          this._act(Actions.moveToBorder(tab.id, other.dataset.flBorder, at));
-          return;
-        }
-        const pos = isVertical ? me.clientY : me.clientX;
-        const btns = liveBtns();
-        let newIdx = 0;
-        for (let j = 0; j < btns.length; j++) {
-          const r = btns[j].getBoundingClientRect();
-          const mid = isVertical ? r.top + r.height / 2 : r.left + r.width / 2;
-          if (pos > mid) newIdx = j;
-        }
-        if (newIdx !== currentIdx) {
-          this._act(Actions.reorderBorderTab(side, tab.id, newIdx));
-          currentIdx = newIdx;
-          dim();
-        }
-      };
-      const onUp = () => {
-        document.removeEventListener('pointermove', onMove);
-        document.removeEventListener('pointerup', onUp);
-        liveBtns().forEach(b => { b.style.opacity = ''; });
-      };
-      document.addEventListener('pointermove', onMove);
-      document.addEventListener('pointerup', onUp);
     }
 
     // Feature 3: Context menu
@@ -2002,8 +1942,13 @@
         else if (baseSide === 'right') hit = x >= sr.left - expand && x <= sr.right && y >= sr.top && y <= sr.bottom;
         else hit = x >= sr.left && x <= sr.right && y >= sr.top - expand && y <= sr.bottom;
         if (!hit) continue;
+        // The drop goes where the pointer is among the zone's tabs: before the first one whose middle it has not passed
+        const pos = baseSide === 'bottom' ? x : y;
+        const insertIndex = Array.from(checkEl.querySelectorAll('[data-fl-border-tab]')).filter(b => {
+          const r = b.getBoundingClientRect();
+          return pos > (baseSide === 'bottom' ? r.left + r.width / 2 : r.top + r.height / 2);
+        }).length;
         // A border whose drop onBeforeAction refuses is no target: it would light up for nothing
-        const insertIndex = border.children.length;
         const action = d && d.isNew ? Actions.addBorderTab(border.side, d.tabDef, insertIndex)
                      : d && d.tab ? Actions.moveToBorder(d.tab.id, border.side, insertIndex) : null;
         if (action && this.onBeforeAction && this.onBeforeAction(action) === false) continue;
@@ -2073,9 +2018,11 @@
       if (location === 'border' && borderSide) {
         if (d.isNew) {
           this._act(Actions.addBorderTab(borderSide, d.tabDef, insertIndex));
-        } else if (d.isBorder) {
-          // Already in a border — reorder or move between borders
-          this._act(Actions.moveToBorder(d.tab.id, borderSide, insertIndex));
+        } else if (d.isBorder && d.borderSide === borderSide) {
+          // Back into its own zone: a reorder, which keeps the tab the zone shows. insertIndex counts the tab itself,
+          // so a place after it is one less once it is taken out.
+          const from = d.tabset.children.indexOf(d.tab);
+          this._act(Actions.reorderBorderTab(borderSide, d.tab.id, from < insertIndex ? insertIndex - 1 : insertIndex));
         } else {
           this._act(Actions.moveToBorder(d.tab.id, borderSide, insertIndex));
         }

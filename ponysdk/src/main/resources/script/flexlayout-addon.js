@@ -62,13 +62,14 @@
       var borders = parseJson(rawBorders) || null;
 
       this._layoutContainer = document.createElement('div');
-      // .fl-layout sets height:100%, which wins over an inline bottom: the height keeps the layout above the status bar
-      this._layoutContainer.style.cssText = 'width:100%;position:absolute;top:0;left:0;right:0;height:calc(100% - ' + STATUS_BAR_H + 'px);';
+      // The whole height until a status bar or a tool zone takes some (_fitLayoutToToolBars)
+      this._layoutContainer.style.cssText = 'width:100%;position:absolute;top:0;left:0;right:0;';
       el.appendChild(this._layoutContainer);
 
-      // Feature 10: Status Bar
+      // Feature 10: Status Bar. Hidden, and taking no room, until a widget is put in it (setStatusBar).
       this._statusBar = document.createElement('div');
       this._statusBar.className = 'fl-status-bar';
+      this._statusBar.style.display = 'none';
       el.appendChild(this._statusBar);
 
       this._factory = this._createFactory();
@@ -1086,6 +1087,8 @@
         else this._statusBar.removeChild(previous);
       }
       this._statusBar._retryCount = 0; // long-lived host, don't inherit a previous attempt's budget
+      this._statusBar.style.display = '';
+      this._fitLayoutToToolBars();
       setTimeout(function () { self._moveWidgetToHost(widgetId, self._statusBar); }, 50);
     },
 
@@ -1162,17 +1165,14 @@
     _fitLayoutToToolBars: function () {
       var top = this._toolBars.top, bottom = this._toolBars.bottom;
       var lc = this._layoutContainer.style;
-      if (!top && !bottom) {
-        // Back to the inline geometry of initDom
-        lc.top = '0px'; lc.height = '';
-        if (this._statusBar) this._statusBar.style.bottom = '';
-        return;
-      }
+      // The status bar takes room only once it shows a widget
+      var statusH = this._statusBar && this._statusBar.style.display !== 'none' ? STATUS_BAR_H : 0;
       var topH = top ? top.offsetHeight : 0, bottomH = bottom ? bottom.offsetHeight : 0;
-      // .fl-layout's height:100% sizes the layout, not the inline bottom: it loses the bars' height, nothing else
-      lc.top = topH + 'px'; lc.height = 'calc(100% - ' + (topH + bottomH) + 'px)';
+      // .fl-layout's height:100% sizes the layout, not an inline bottom: it loses the room of the bars, nothing else
+      var taken = topH + bottomH + statusH;
+      lc.top = topH + 'px'; lc.height = taken ? 'calc(100% - ' + taken + 'px)' : '';
       // The bottom bar takes the edge; the status bar keeps its place at the layout's foot, above it
-      if (this._statusBar) this._statusBar.style.bottom = bottomH + 'px';
+      if (this._statusBar) this._statusBar.style.bottom = bottomH ? bottomH + 'px' : '';
     },
 
     // The bars sit outside the layout container that carries the theme class: they carry it too, as pop-outs do.

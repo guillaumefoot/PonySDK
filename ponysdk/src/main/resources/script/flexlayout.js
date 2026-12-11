@@ -133,6 +133,9 @@
       this.minSize = cfg.minSize || 50;       // Feature 5
       this.maxSize = cfg.maxSize || Infinity;  // Feature 5
       this._maximizedSize = null;              // Feature 1
+      // Share of the side's height when split sidebars on one side are open together ('right-top' over
+      // 'right-bottom'): a flex-grow weight, 1 for an even split.
+      this.weight = cfg.weight != null ? cfg.weight : 1;
     }
     getSelected()     { return this._selected; }
     setSelected(i)    { this._selected = i; }
@@ -143,6 +146,7 @@
                selected: this._selected, tabStyle: this.tabStyle,
                children: this.children.map(c => c.toJson()) };
       if (this._hidden) j.hidden = true;
+      if (this.weight !== 1) j.weight = this.weight;
       return j;
     }
   }
@@ -1187,6 +1191,24 @@
       let currentIdx = btns.indexOf(btnEl);
       btnEl.style.opacity = '0.5';
       const onMove = me => {
+        // Into the other zone of the same side ('right-top' to 'right-bottom'): the tab moves there, where the
+        // pointer is, and the reorder ends.
+        const baseSide = side.split('-')[0];
+        const other = Array.from(this.container.querySelectorAll('.fl-sidebar-section')).find(s => {
+          if (s.dataset.flBorder === side || s.dataset.flBorder.split('-')[0] !== baseSide) return false;
+          const r = s.getBoundingClientRect();
+          return me.clientX >= r.left && me.clientX <= r.right && me.clientY >= r.top && me.clientY <= r.bottom;
+        });
+        if (other) {
+          const pos = isVertical ? me.clientY : me.clientX;
+          const at = Array.from(other.querySelectorAll('[data-fl-border-tab]')).filter(b => {
+            const r = b.getBoundingClientRect();
+            return pos > (isVertical ? r.top + r.height / 2 : r.left + r.width / 2);
+          }).length;
+          onUp();
+          this._act(Actions.moveToBorder(tab.id, other.dataset.flBorder, at));
+          return;
+        }
         const pos = isVertical ? me.clientY : me.clientX;
         let newIdx = 0;
         for (let j = 0; j < btns.length; j++) {
@@ -1314,7 +1336,7 @@
           if (!selTab) return;
           const pane = document.createElement('div');
           pane.className = 'fl-sidebar-pane';
-          pane.style.cssText = `flex:1;display:flex;flex-direction:column;overflow:hidden;${oIdx > 0 ? 'border-top:1px solid var(--fl-border);' : ''}`;
+          pane.style.cssText = `flex:${openBorders.length > 1 ? ob.weight : 1} 0 0px;display:flex;flex-direction:column;overflow:hidden;${oIdx > 0 ? 'border-top:1px solid var(--fl-border);' : ''}`;
           // Clear badge on any click inside the pane (mark as read)
           pane.addEventListener('pointerdown', () => {
             if (selTab.badge != null) { selTab.badge = null; selTab.badgeColor = null; this._render(); }
@@ -1365,6 +1387,16 @@
                 splitter.removeEventListener('pointercancel', up);
                 try { splitter.releasePointerCapture(ev.pointerId); } catch(e) {}
                 this._endResize(splitter);
+                // Keep the split in the model, so a later render or a saved model does not fall back to an even split.
+                // The panes already show it: like the sidebar resize, nothing needs to re-render.
+                const h1 = prevPane.offsetHeight, h2 = nextPane.offsetHeight;
+                const next = openBorders[oIdx + 1];
+                if (h1 + h2 > 0 && next) {
+                  const total = ob.weight + next.weight;
+                  ob.weight = Math.round(total * h1 / (h1 + h2) * 1000) / 1000;
+                  next.weight = Math.round((total - ob.weight) * 1000) / 1000;
+                  if (this.onModelChange) this.onModelChange(this.model);
+                }
               };
               splitter.addEventListener('pointermove', move);
               splitter.addEventListener('pointerup', up);

@@ -180,6 +180,12 @@
       // Hook 1: onBeforeAction with blocklist
       layout.onBeforeAction = function (action) {
         if (self._blockedActions.indexOf(action.type) >= 0) return false;
+        // MOVE_CENTER_TO_BORDER is no model action: it blocks the MOVE_TO_BORDER of a tab coming from the center only,
+        // so tabs still move between split sidebars ('right-top' to 'right-bottom') and reorder within one.
+        if (action.type === 'MOVE_TO_BORDER' && self._blockedActions.indexOf('MOVE_CENTER_TO_BORDER') >= 0 &&
+            !layout.model.getBorders().some(function (b) { return b.children.some(function (t) { return t.id === action.tabId; }); })) {
+          return false;
+        }
         if (self._blockedTabs.length > 0 && action.tabId && self._blockedTabs.indexOf(action.tabId) >= 0) return false;
         return undefined; // allow
       };

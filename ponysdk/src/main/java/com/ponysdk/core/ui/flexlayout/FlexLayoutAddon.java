@@ -683,6 +683,11 @@ public class FlexLayoutAddon extends PAddOnComposite<PFlowPanel> {
         setBlockedActions(keys);
     }
 
+    /**
+     * Blocks the given model actions ({@code MOVE_TO_BORDER}, {@code CLOSE_BORDER_TAB}, ...). The pseudo action
+     * {@code MOVE_CENTER_TO_BORDER} blocks a {@code MOVE_TO_BORDER} only when the tab comes from the center, so tabs
+     * still move between split sidebars and reorder within one.
+     */
     public void setBlockedActions(final String... actions) {
         final javax.json.JsonArrayBuilder arr = Json.createArrayBuilder();
         for (final String a : actions) arr.add(a);
